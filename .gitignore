@@ -1,0 +1,7 @@
+build/
+.cache/
+.vscode/
+.vs/
+CMakeUserPresets.json
+*.user
+apps/ux_cli/res/ux-agent.bin

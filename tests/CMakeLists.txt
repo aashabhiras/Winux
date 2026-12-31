@@ -1,0 +1,23 @@
+foreach(t test_smoke test_utf test_lexer test_paths test_router test_rpc test_edge_cases)
+    add_executable(${t} ${t}.cpp)
+    target_link_libraries(${t} PRIVATE ux_core)
+    ux_apply_compiler_flags(${t})
+    add_test(NAME ${t} COMMAND ${t})
+endforeach()
+
+if(WIN32)
+    add_executable(test_builtins test_builtins.cpp)
+    target_link_libraries(test_builtins PRIVATE ux_builtins ux_core kernel32)
+    ux_apply_compiler_flags(test_builtins)
+    add_test(NAME test_builtins COMMAND test_builtins)
+
+    add_executable(test_win32_translators test_win32_translators.cpp)
+    target_link_libraries(test_win32_translators PRIVATE ux_win32 ux_core)
+    ux_apply_compiler_flags(test_win32_translators)
+    add_test(NAME test_win32_translators COMMAND test_win32_translators)
+
+    add_executable(test_pipes test_pipes.cpp)
+    target_link_libraries(test_pipes PRIVATE ux_builtins ux_win32 ux_core ws2_32 bcrypt ole32 advapi32)
+    ux_apply_compiler_flags(test_pipes)
+    add_test(NAME test_pipes COMMAND test_pipes)
+endif()
