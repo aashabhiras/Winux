@@ -1,6 +1,9 @@
 # `ux` — Hybrid Linux-to-Windows / WSL2 Command Adapter
 
-A standalone, zero-shell-out **C++20** command adapter (`ux.exe`, **`824 KiB`** stripped) with an embedded, persistent **Kali Linux WSL2** daemon (`ux-agent`).
+> **Status: `v0.1.0-alpha` (Public Preview / Experimental)**  
+> 33 Tier 1 NTFS-native builtins, 13 Tier 2 Win32 translators, and a persistent warm Kali WSL2 Tier 3 RPC daemon are working today; complex pipes, unsupported GNU flags, and unrecognized commands automatically fall back to Tier 3 WSL2. Issues and feedback welcome!
+
+A standalone, zero-shell-out **C++20** command adapter (`ux.exe`, **`815.5 KiB`** stripped) with an embedded, persistent **Kali Linux WSL2** daemon (`ux-agent`).
 
 `ux` routes every command to the fastest execution tier that preserves POSIX semantics—eliminating `powershell.exe` startup overhead and avoiding WSL2's slow 9P `/mnt/c` boundary for NTFS work.
 
@@ -282,6 +285,7 @@ tests/               # 10 Windows CTest suites / 7 Linux CTest suites
 
 ## Known Limitations & Cons
 
+- **No native `*.exe` / `ux -w` / `ux -l` mode yet:** `open` / `xdg-open` run natively via `ShellExecuteW`, while `notepad.exe` / `shutdown.exe` currently bounce through WSL2 interop. Direct Win32 `CreateProcessW` dispatch and explicit `ux -w` (force Windows) / `ux -l` (force Linux) flags are planned for `v0.2.0`.
 - **Default distro is hardcoded to `kali-linux`:** Users running Ubuntu, Debian, or another default WSL distro currently need to edit `kDefaultDistro` in `apps/ux_cli/src/main.cpp` and rebuild (auto-detection via registry / `wsl.exe -l` is not yet implemented).
 - **No prebuilt release binaries yet:** Requires building from source on Windows and WSL2 (no GitHub Release `ux.exe` installer yet).
 - **MSVC build not CI-verified:** `win-msvc-release` is defined in `CMakePresets.json`, but automated verification was run on MinGW-w64 `g++ 16.2.0` (Windows) and GCC `16.2.0` (Kali WSL2).
@@ -291,7 +295,8 @@ tests/               # 10 Windows CTest suites / 7 Linux CTest suites
 
 ## Contributing
 
-Any additions, bug reports, benchmarks, or PRs are very much welcome! High-impact areas if you'd like to help:
+Any additions, bug reports, benchmarks, or PRs are very much welcome! High-impact areas for `v0.2.0`:
+- Direct native `*.exe` execution via `CreateProcessW` plus explicit `ux -w` (force Windows) / `ux -l` (force Linux) flags
 - Auto-detecting the user's default WSL distribution instead of hardcoding `kali-linux`
 - Adding GitHub Actions CI (MinGW-w64 + MSVC + Linux GCC) and prebuilt Release binaries
 - Testing and filing edge cases for interactive TUIs (`vim`, `less`, `fzf`, `htop`) in Windows Terminal
