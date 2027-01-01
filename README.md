@@ -287,7 +287,6 @@ tests/               # 10 Windows CTest suites / 7 Linux CTest suites
 
 - **No native `*.exe` / `ux -w` / `ux -l` mode yet:** `open` / `xdg-open` run natively via `ShellExecuteW`, while `notepad.exe` / `shutdown.exe` currently bounce through WSL2 interop. Direct Win32 `CreateProcessW` dispatch and explicit `ux -w` (force Windows) / `ux -l` (force Linux) flags are planned for `v0.2.0`.
 - **Default distro is hardcoded to `kali-linux`:** Users running Ubuntu, Debian, or another default WSL distro currently need to edit `kDefaultDistro` in `apps/ux_cli/src/main.cpp` and rebuild (auto-detection via registry / `wsl.exe -l` is not yet implemented).
-- **No prebuilt release binaries yet:** Requires building from source on Windows and WSL2 (no GitHub Release `ux.exe` installer yet).
 - **MSVC build not CI-verified:** `win-msvc-release` is defined in `CMakePresets.json`, but automated verification was run on MinGW-w64 `g++ 16.2.0` (Windows) and GCC `16.2.0` (Kali WSL2).
 - **Manual interactive TUI mileage is limited:** Raw VT PTY RPC (`SIGWINCH`, `Ctrl+C`) is verified automatically, but everyday rendering in `vim`, `less`, `fzf`, and `htop` inside Windows Terminal still needs broader real-world testing.
 - **Not a full POSIX shell replacement:** Loops, subshells, functions, heredocs, process substitution, and unsupported GNU flags intentionally fall back to `bash -c` inside WSL2.
@@ -298,7 +297,7 @@ tests/               # 10 Windows CTest suites / 7 Linux CTest suites
 Any additions, bug reports, benchmarks, or PRs are very much welcome! High-impact areas for `v0.2.0`:
 - Direct native `*.exe` execution via `CreateProcessW` plus explicit `ux -w` (force Windows) / `ux -l` (force Linux) flags
 - Auto-detecting the user's default WSL distribution instead of hardcoding `kali-linux`
-- Adding GitHub Actions CI (MinGW-w64 + MSVC + Linux GCC) and prebuilt Release binaries
+- Adding GitHub Actions CI (MinGW-w64 + MSVC + Linux GCC) for automated release builds
 - Testing and filing edge cases for interactive TUIs (`vim`, `less`, `fzf`, `htop`) in Windows Terminal
 - Expanding Tier 1 flag parity or adding targeted CTest regressions
 
