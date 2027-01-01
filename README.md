@@ -1,7 +1,7 @@
 # `ux` — Hybrid Linux-to-Windows / WSL2 Command Adapter
 
-> **Status: `v0.1.0-alpha` (Public Preview / Experimental)**  
-> 33 Tier 1 NTFS-native builtins, 13 Tier 2 Win32 translators, and a persistent warm Kali WSL2 Tier 3 RPC daemon are working today; complex pipes, unsupported GNU flags, and unrecognized commands automatically fall back to Tier 3 WSL2. Issues and feedback welcome!
+> **Status: `v0.1.1` (Public Preview / Experimental)**  
+> 33 Tier 1 NTFS-native builtins, 13 Tier 2 Win32 translators, direct native Windows `*.exe` execution with explicit `ux -w` / `ux -l` flags, and a persistent warm Kali WSL2 Tier 3 RPC daemon are working today; complex pipes, unsupported GNU flags, and unrecognized commands automatically fall back to Tier 3 WSL2. Issues and feedback welcome!
 
 A standalone, zero-shell-out **C++20** command adapter (`ux.exe`, **`815.5 KiB`** stripped) with an embedded, persistent **Kali Linux WSL2** daemon (`ux-agent`).
 
@@ -44,6 +44,10 @@ flowchart LR
 | **Tier 3** | Persistent warm `ux-agent` inside Kali WSL2 (embedded Win32 `RCDATA` ID `101`) | `awk`, `sed`, `tar`, `gzip`, `gcc`/`g++`, `git`, `python3`, `apt`, complex `bash` syntax (`if`/`for`/`while`/`case`/`eval`/`trap`/heredocs/process substitution), ext4 paths (`~/`, `\\wsl.localhost\`), unsupported GNU flags |
 
 ### Highlights
+- **Native Windows `*.exe` & explicit mode flags (`v0.1.1`):**
+  - Unrecognized `*.exe` commands (e.g., `ipconfig.exe`, `notepad.exe`, `shutdown.exe`) launch directly via Win32 `CreateProcessW` with zero WSL2 hop.
+  - `ux -w <cmd...>` forces Windows-native execution (`/mnt/c/...` → `C:\...`, preserves `/s`, `/t`, `/r` flags).
+  - `ux -l <cmd...>` forces Linux execution via warm `ux-agent` (bypasses Tier 1/2 even on NTFS).
 - **Filesystem-locality routing:** NTFS paths (`C:\...`, `/mnt/c/...`, `/dev/null`) stay native; ext4 paths (`~/...`, `\\wsl.localhost\...`) route directly to warm `ux-agent`.
 - **Self-contained embedded daemon:** `ux-agent` is compiled for Linux, embedded inside `ux.exe` as Win32 `RCDATA` (`OBJECT_DEPENDS`-tracked), and auto-extracted to `%LOCALAPPDATA%\ux\bin\ux-agent` and `~/.local/bin/ux-agent` using a `version:size:fnv1a64` content stamp.
 - **1-RTT authenticated RPC:** Length-prefixed binary frames (`[u32 len_le][u8 type][payload]`, 4 MiB cap) over `127.0.0.1` loopback TCP with a 256-bit `BCryptGenRandom` token (constant-time compare, owner-only DACL `agent.state`, `Local\ux_wsl_agent_spawn_mutex`, `setsid()`, `SIGHUP` ignore, `pipe2(..., O_CLOEXEC)`, `socket(..., SOCK_CLOEXEC)`, `accept4(..., SOCK_CLOEXEC)`). Opt-in `UX_TRANSPORT=vsock` (`AF_HYPERV` ↔ `AF_VSOCK`) with automatic TCP fallback.
@@ -285,7 +289,6 @@ tests/               # 10 Windows CTest suites / 7 Linux CTest suites
 
 ## Known Limitations & Cons
 
-- **No native `*.exe` / `ux -w` / `ux -l` mode yet:** `open` / `xdg-open` run natively via `ShellExecuteW`, while `notepad.exe` / `shutdown.exe` currently bounce through WSL2 interop. Direct Win32 `CreateProcessW` dispatch and explicit `ux -w` (force Windows) / `ux -l` (force Linux) flags are planned for `v0.2.0`.
 - **Default distro is hardcoded to `kali-linux`:** Users running Ubuntu, Debian, or another default WSL distro currently need to edit `kDefaultDistro` in `apps/ux_cli/src/main.cpp` and rebuild (auto-detection via registry / `wsl.exe -l` is not yet implemented).
 - **MSVC build not CI-verified:** `win-msvc-release` is defined in `CMakePresets.json`, but automated verification was run on MinGW-w64 `g++ 16.2.0` (Windows) and GCC `16.2.0` (Kali WSL2).
 - **Manual interactive TUI mileage is limited:** Raw VT PTY RPC (`SIGWINCH`, `Ctrl+C`) is verified automatically, but everyday rendering in `vim`, `less`, `fzf`, and `htop` inside Windows Terminal still needs broader real-world testing.
@@ -294,8 +297,7 @@ tests/               # 10 Windows CTest suites / 7 Linux CTest suites
 
 ## Contributing
 
-Any additions, bug reports, benchmarks, or PRs are very much welcome! High-impact areas for `v0.2.0`:
-- Direct native `*.exe` execution via `CreateProcessW` plus explicit `ux -w` (force Windows) / `ux -l` (force Linux) flags
+Any additions, bug reports, benchmarks, or PRs are very much welcome! High-impact areas for future releases:
 - Auto-detecting the user's default WSL distribution instead of hardcoding `kali-linux`
 - Adding GitHub Actions CI (MinGW-w64 + MSVC + Linux GCC) for automated release builds
 - Testing and filing edge cases for interactive TUIs (`vim`, `less`, `fzf`, `htop`) in Windows Terminal

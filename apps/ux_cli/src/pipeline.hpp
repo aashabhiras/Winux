@@ -265,6 +265,7 @@ inline int run_win_exe_stage(
 
     struct WinInState {
         std::atomic<bool> done{false};
+        std::atomic<bool> exited{false};
         std::atomic<HANDLE> h{nullptr};
     };
     auto in_sh = std::make_shared<WinInState>();
@@ -288,6 +289,7 @@ inline int run_win_exe_stage(
         child_in.close();
         in_sh->h.store(nullptr, std::memory_order_release);
         if (self) CloseHandle(self);
+        in_sh->exited.store(true, std::memory_order_release);
     });
     std::jthread out_pump([&, out_r]() {
         WinHandleReader child_out(out_r, true);
@@ -312,7 +314,7 @@ inline int run_win_exe_stage(
     });
 
     WaitForSingleObject(pi.hProcess, INFINITE);
-    in_sh->done.store(true, std::memory_order_relaxed);
+    in_sh->done.store(true, std::memory_order_release);
     DWORD exit_code = 1;
     GetExitCodeProcess(pi.hProcess, &exit_code);
     CloseHandle(pi.hThread);
@@ -320,8 +322,17 @@ inline int run_win_exe_stage(
     out_pump.join();
     err_pump.join();
     if (in_stream) in_stream->close();
-    if (HANDLE ih = in_sh->h.load(std::memory_order_acquire)) CancelSynchronousIo(ih);
-    if (in_pump.joinable()) in_pump.join();
+    for (int attempt = 0; attempt < 50 && !in_sh->exited.load(std::memory_order_acquire); ++attempt) {
+        if (HANDLE ih = in_sh->h.load(std::memory_order_acquire)) {
+            CancelSynchronousIo(ih);
+        }
+        Sleep(5);
+    }
+    if (in_sh->exited.load(std::memory_order_acquire) && in_pump.joinable()) {
+        in_pump.join();
+    } else if (in_pump.joinable()) {
+        in_pump.detach();
+    }
     return static_cast<int>(exit_code);
 }
 
