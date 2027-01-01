@@ -146,6 +146,12 @@ inline std::vector<std::wstring> expand_globs_ntfs(const std::wstring& cwd, cons
     return out;
 }
 
+enum class ForceMode {
+    Auto,
+    ForceWindows,
+    ForceLinux,
+};
+
 struct PipelineEnv {
     std::string cwd;
     ux::core::PathKind cwd_kind = ux::core::PathKind::Ntfs;
@@ -154,7 +160,170 @@ struct PipelineEnv {
     std::string default_distro = "kali-linux";
     bool pipefail = false;
     bool use_wsl_agent = true;
+    ForceMode force_mode = ForceMode::Auto;
 };
+
+// Launches a Windows executable directly via Win32 CreateProcessW (zero WSL2 hop, zero cmd/powershell spawn).
+inline int run_win_exe_stage(
+    const ux::core::SimpleCommand& cmd,
+    const PipelineEnv& penv,
+    ux::core::IReader* in_stream,
+    ux::core::IWriter* out_stream,
+    ux::core::IWriter* err_stream,
+    std::atomic<bool>* cancelled) {
+    if (cmd.argv.empty()) return 0;
+    const bool no_pathconv = [&]() {
+        auto it = penv.env.find("UX_NO_PATHCONV");
+        return it != penv.env.end() && it->second == "1";
+    }();
+
+    std::string exe_arg = no_pathconv ? cmd.argv[0].text
+                                      : ux::core::translate_arg_for_win(cmd.argv[0].text, cmd.argv[0].single_quoted, false);
+    std::wstring exe_w = ux::core::utf8_to_wide(exe_arg).value_or(L"");
+    std::wstring resolved_exe;
+
+    if (exe_w.find_first_of(L"\\/") != std::wstring::npos) {
+        std::wstring cwd_w = (penv.cwd_kind == ux::core::PathKind::Ntfs)
+            ? ux::core::utf8_to_wide(penv.cwd).value_or(L"C:\\")
+            : L"C:\\";
+        std::wstring cand = ux::builtins::resolve_path(cwd_w, exe_w);
+        if (GetFileAttributesW(cand.c_str()) != INVALID_FILE_ATTRIBUTES) {
+            resolved_exe = cand;
+        }
+    } else {
+        wchar_t found_buf[MAX_PATH] = {};
+        DWORD n = SearchPathW(nullptr, exe_w.c_str(), nullptr, MAX_PATH, found_buf, nullptr);
+        if (n == 0 || n >= MAX_PATH) {
+            n = SearchPathW(nullptr, exe_w.c_str(), L".exe", MAX_PATH, found_buf, nullptr);
+        }
+        if (n == 0 || n >= MAX_PATH) {
+            n = SearchPathW(nullptr, exe_w.c_str(), L".com", MAX_PATH, found_buf, nullptr);
+        }
+        if (n > 0 && n < MAX_PATH) {
+            resolved_exe.assign(found_buf, n);
+        }
+    }
+
+    if (resolved_exe.empty()) {
+        if (err_stream) err_stream->write_str("ux: " + cmd.argv[0].text + ": command not found on Windows PATH\n");
+        return 127;
+    }
+
+    std::wstring cmdline = quote_win_arg(resolved_exe);
+    for (std::size_t i = 1; i < cmd.argv.size(); ++i) {
+        cmdline.push_back(L' ');
+        std::string a = ux::core::translate_arg_for_win(cmd.argv[i].text, cmd.argv[i].single_quoted, no_pathconv);
+        cmdline += quote_win_arg(ux::core::utf8_to_wide(a).value_or(L""));
+    }
+
+    std::wstring cwd_w = (penv.cwd_kind == ux::core::PathKind::Ntfs)
+        ? ux::core::utf8_to_wide(penv.cwd).value_or(L"C:\\")
+        : L"C:\\";
+
+    SECURITY_ATTRIBUTES sa{};
+    sa.nLength = sizeof(sa);
+    sa.bInheritHandle = TRUE;
+
+    HANDLE in_r = nullptr, in_w = nullptr;
+    HANDLE out_r = nullptr, out_w = nullptr;
+    HANDLE err_r = nullptr, err_w = nullptr;
+    if (!CreatePipe(&in_r, &in_w, &sa, 0) ||
+        !CreatePipe(&out_r, &out_w, &sa, 0) ||
+        !CreatePipe(&err_r, &err_w, &sa, 0)) {
+        if (in_r) CloseHandle(in_r);
+        if (in_w) CloseHandle(in_w);
+        if (out_r) CloseHandle(out_r);
+        if (out_w) CloseHandle(out_w);
+        if (err_r) CloseHandle(err_r);
+        if (err_w) CloseHandle(err_w);
+        return 1;
+    }
+    SetHandleInformation(in_w, HANDLE_FLAG_INHERIT, 0);
+    SetHandleInformation(out_r, HANDLE_FLAG_INHERIT, 0);
+    SetHandleInformation(err_r, HANDLE_FLAG_INHERIT, 0);
+
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    si.dwFlags = STARTF_USESTDHANDLES;
+    si.hStdInput = in_r;
+    si.hStdOutput = out_w;
+    si.hStdError = err_w;
+    PROCESS_INFORMATION pi{};
+
+    if (!CreateProcessW(resolved_exe.c_str(), cmdline.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW,
+                        nullptr, cwd_w.c_str(), &si, &pi)) {
+        DWORD err = GetLastError();
+        CloseHandle(in_r); CloseHandle(in_w);
+        CloseHandle(out_r); CloseHandle(out_w);
+        CloseHandle(err_r); CloseHandle(err_w);
+        if (err_stream) err_stream->write_str("ux: failed to launch '" + cmd.argv[0].text + "'\n");
+        return ux::core::map_exec_error(err);
+    }
+    CloseHandle(in_r);
+    CloseHandle(out_w);
+    CloseHandle(err_w);
+
+    struct WinInState {
+        std::atomic<bool> done{false};
+        std::atomic<HANDLE> h{nullptr};
+    };
+    auto in_sh = std::make_shared<WinInState>();
+    std::jthread in_pump([in_sh, in_stream, cancelled, in_w]() {
+        HANDLE self = OpenThread(THREAD_TERMINATE | SYNCHRONIZE, FALSE, GetCurrentThreadId());
+        in_sh->h.store(self, std::memory_order_release);
+        WinHandleWriter child_in(in_w, true);
+        if (in_stream) {
+            std::uint8_t buf[65536];
+            while (!in_sh->done.load(std::memory_order_relaxed) &&
+                   (!cancelled || !cancelled->load(std::memory_order_relaxed))) {
+                auto r = in_stream->read(buf);
+                if (r.bytes > 0) {
+                    if (in_sh->done.load(std::memory_order_relaxed)) break;
+                    auto wr = child_in.write(std::span<const std::uint8_t>(buf, r.bytes));
+                    if (wr.err != ux::core::IoErr::Ok) break;
+                }
+                if (r.err != ux::core::IoErr::Ok) break;
+            }
+        }
+        child_in.close();
+        in_sh->h.store(nullptr, std::memory_order_release);
+        if (self) CloseHandle(self);
+    });
+    std::jthread out_pump([&, out_r]() {
+        WinHandleReader child_out(out_r, true);
+        std::uint8_t buf[65536];
+        while (true) {
+            auto r = child_out.read(buf);
+            if (r.bytes > 0 && out_stream) {
+                auto wr = out_stream->write(std::span<const std::uint8_t>(buf, r.bytes));
+                if (wr.err == ux::core::IoErr::BrokenPipe) break;
+            }
+            if (r.err != ux::core::IoErr::Ok) break;
+        }
+    });
+    std::jthread err_pump([&, err_r]() {
+        WinHandleReader child_err(err_r, true);
+        std::uint8_t buf[65536];
+        while (true) {
+            auto r = child_err.read(buf);
+            if (r.bytes > 0 && err_stream) err_stream->write(std::span<const std::uint8_t>(buf, r.bytes));
+            if (r.err != ux::core::IoErr::Ok) break;
+        }
+    });
+
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    in_sh->done.store(true, std::memory_order_relaxed);
+    DWORD exit_code = 1;
+    GetExitCodeProcess(pi.hProcess, &exit_code);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    out_pump.join();
+    err_pump.join();
+    if (in_stream) in_stream->close();
+    if (HANDLE ih = in_sh->h.load(std::memory_order_acquire)) CancelSynchronousIo(ih);
+    if (in_pump.joinable()) in_pump.join();
+    return static_cast<int>(exit_code);
+}
 
 // Opt-in fast path #5 (UX_PYTHON_NATIVE=1): run native Windows python.exe for NTFS python3 calls.
 // Default remains warm WSL2 python3 (faster once cached, exact LF line endings, Linux packages).
@@ -704,8 +873,13 @@ inline int run_pipeline(
 
                 int rc = 1;
                 if (redir_ok) {
-                    auto dec = ux::core::route_command(cmd, penv.cwd, penv.cwd_kind, penv.default_distro);
-                    if (dec.tier == ux::core::Tier::Tier1Builtin) {
+                    if (penv.force_mode == ForceMode::ForceLinux) {
+                        rc = run_wsl_stage(cmd, penv, penv.default_distro, eff_in, eff_out, root_err, cancelled);
+                    } else if (penv.force_mode == ForceMode::ForceWindows) {
+                        rc = run_win_exe_stage(cmd, penv, eff_in, eff_out, root_err, cancelled);
+                    } else {
+                        auto dec = ux::core::route_command(cmd, penv.cwd, penv.cwd_kind, penv.default_distro);
+                        if (dec.tier == ux::core::Tier::Tier1Builtin) {
                         ux::core::IoCtx ctx;
                         ctx.in = eff_in;
                         ctx.out = eff_out;
@@ -762,8 +936,11 @@ inline int run_pipeline(
                         ctx.color_enabled = eff_out && eff_out->is_tty();
                         auto wargs = expand_globs_ntfs(ctx.cwd, cmd);
                         rc = ux::win32::run_translator(cmd.argv[0].text, wargs, ctx);
+                    } else if (dec.tier == ux::core::Tier::Tier2WinExe) {
+                        rc = run_win_exe_stage(cmd, penv, eff_in, eff_out, root_err, cancelled);
                     } else {
                         rc = run_wsl_stage(cmd, penv, dec.target_distro, eff_in, eff_out, root_err, cancelled);
+                    }
                     }
                 }
                 if (redir_out) redir_out->close();

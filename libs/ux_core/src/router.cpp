@@ -45,6 +45,10 @@ bool is_tier2_cmd(std::string_view name) noexcept {
     return false;
 }
 
+bool ends_with_exe_ci(std::string_view name) noexcept {
+    return name.size() > 4 && eq_ci(name.substr(name.size() - 4), ".exe");
+}
+
 bool check_short_flags(std::string_view arg, std::string_view allowed) noexcept {
     for (std::size_t i = 1; i < arg.size(); ++i) {
         if (!char_in(arg[i], allowed)) return false;
@@ -374,6 +378,17 @@ RouteDecision route_command(
         d.tier = Tier::Tier1Builtin;
         d.reason = "tier1 ntfs builtin";
         return d;
+    }
+
+    if (ends_with_exe_ci(name)) {
+        const bool is_explicit_wsl =
+            (name.find('/') != std::string_view::npos || name.find('\\') != std::string_view::npos) &&
+            classify_path(name, cwd_kind) == PathKind::WslExt4;
+        if (!is_explicit_wsl) {
+            d.tier = Tier::Tier2WinExe;
+            d.reason = "native windows exe";
+            return d;
+        }
     }
 
     d.tier = Tier::Tier3Wsl;

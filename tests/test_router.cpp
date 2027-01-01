@@ -61,6 +61,14 @@ int main() {
     CHECK(route("sort -k 2 file.txt", PathKind::Ntfs).tier == Tier::Tier1Builtin);
     CHECK(route("sort -k 2 -k 1 file.txt", PathKind::Ntfs).tier == Tier::Tier3Wsl);
 
+    // Native Windows *.exe routing (v0.1.1)
+    CHECK(route("notepad.exe", PathKind::Ntfs).tier == Tier::Tier2WinExe);
+    CHECK(route("shutdown.exe /s /t 60", PathKind::Ntfs).tier == Tier::Tier2WinExe);
+    CHECK(route("IPCONFIG.EXE /all", PathKind::Ntfs).tier == Tier::Tier2WinExe);
+    CHECK(route("/mnt/c/Windows/System32/ipconfig.exe /all", PathKind::Ntfs).tier == Tier::Tier2WinExe);
+    CHECK(route("shutdown /s /t 60", PathKind::Ntfs).tier == Tier::Tier3Wsl);
+    CHECK(route("/usr/bin/foo.exe", PathKind::Ntfs).tier == Tier::Tier3Wsl);
+
     std::cout << "test_router passed\n";
     return 0;
 }

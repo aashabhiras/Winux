@@ -11,6 +11,7 @@ namespace ux::core {
 enum class Tier {
     Tier1Builtin,
     Tier2Win32,
+    Tier2WinExe,
     Tier3Wsl,
 };
 

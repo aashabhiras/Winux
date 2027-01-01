@@ -595,14 +595,27 @@ int main() {
         return 1;
     }
 
-    if (args.size() >= 3 && args[1] == "-c") {
-        return execute_line(args[2], state);
+    std::size_t arg_idx = 1;
+    while (arg_idx < args.size()) {
+        if (args[arg_idx] == "-w" || args[arg_idx] == "--win") {
+            state.penv.force_mode = ux::cli::ForceMode::ForceWindows;
+            ++arg_idx;
+        } else if (args[arg_idx] == "-l" || args[arg_idx] == "--linux") {
+            state.penv.force_mode = ux::cli::ForceMode::ForceLinux;
+            ++arg_idx;
+        } else {
+            break;
+        }
     }
 
-    if (args.size() >= 2) {
+    if (args.size() > arg_idx + 1 && args[arg_idx] == "-c") {
+        return execute_line(args[arg_idx + 1], state);
+    }
+
+    if (args.size() > arg_idx) {
         std::string joined;
-        for (std::size_t i = 1; i < args.size(); ++i) {
-            if (i > 1) joined.push_back(' ');
+        for (std::size_t i = arg_idx; i < args.size(); ++i) {
+            if (i > arg_idx) joined.push_back(' ');
             joined += args[i];
         }
         return execute_line(joined, state);

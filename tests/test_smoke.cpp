@@ -3,7 +3,7 @@
 #include <iostream>
 
 int main() {
-    if (ux::core::version() != "0.1.0") {
+    if (ux::core::version() != "0.1.1") {
         std::cerr << "unexpected version: " << ux::core::version() << "\n";
         return 1;
     }
